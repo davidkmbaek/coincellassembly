@@ -114,7 +114,8 @@ function capProfile() {
     [topRadius - t / 2, SPEC.cellHeight - t / 2, 0.35],
     [topRadius - t / 2, y, 0.24],
     [flangeRadius - t / 2, y, 0.24],
-    [flangeRadius - t / 2, LAYER.capRim],
+    // 끝을 둥글리면 두께의 절반만큼 길어지므로 그만큼 짧게 끝낸다.
+    [flangeRadius - t / 2, LAYER.capRim + t / 2],
   ]);
   return shell(line, t);
 }
