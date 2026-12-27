@@ -7,7 +7,8 @@ export const SPEC = {
   can: { radius: 10, wallTop: 3.1 },
   cathode: { radius: 7, foil: 0.02, coating: 0.08 },
   separator: { radius: 9.5, thickness: 0.3 },
-  gasket: { innerRadius: 8, outerRadius: 9.7, wall: 0.4, lip: 0.3, wallTop: 2.44 },
+  // 바깥벽과 낮은 안쪽 벽 사이의 홈에 캡 가장자리가 앉는다. innerRatio는 바깥벽에 대한 안쪽 벽의 높이.
+  gasket: { innerRadius: 8, outerRadius: 9.7, wall: 0.4, innerWall: 0.4, innerRatio: 1 / 3, lip: 0.3, wallTop: 2.44 },
   anode: { radius: 7.5, thickness: 0.45 },
   spacer: { radius: 7.75, thickness: 0.5 },
   spring: { innerRadius: 5.3, outerRadius: 7.25, thickness: 0.25, waves: 3 },

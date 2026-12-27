@@ -17,7 +17,8 @@ const LAST = STEPS.length - 1;
 useNearbyReflections();
 const stage = $('stage');
 const renderer = new THREE.WebGLRenderer({ powerPreference: 'high-performance' });
-let pixelRatio = Math.min(devicePixelRatio, 2);
+const FULL_RATIO = Math.min(devicePixelRatio, 2);
+let pixelRatio = FULL_RATIO;
 renderer.setPixelRatio(pixelRatio);
 renderer.shadowMap.enabled = true;
 renderer.localClippingEnabled = true;
@@ -462,15 +463,48 @@ function placeLabels(progress: number[], cuts: number[]) {
 // ───────── 갱신 ─────────
 const still = new StillRenderer(renderer, scene, camera, sun, 13);
 
-/** 움직임이 느린 기기에서는 해상도를 단계적으로 낮춘다. */
+/**
+ * 느린 기기에서는 움직이는 동안만 해상도를 낮춘다. 멈추면 항상 원래 해상도로 그리고,
+ * 움직임이 계속 빠르면 낮췄던 해상도를 다시 올려 본다.
+ */
+let movingRatio = FULL_RATIO;
 let slow = 0;
-function adaptResolution(dt: number) {
-  slow = dt > 1 / 32 ? slow + dt : Math.max(0, slow - dt);
-  if (slow > 1.2 && pixelRatio > 1) {
-    pixelRatio = Math.max(1, pixelRatio - 0.5);
-    slow = 0;
-    resize();
+let fast = 0;
+let stillFor = 0;
+/** 올렸다가 다시 느려지면 다음 시도까지 더 오래 기다린다. */
+let retryAfter = 3;
+let warmUp = 1.5; // 첫 화면을 준비하느라 끊기는 시간은 세지 않는다
+
+function setRatio(ratio: number) {
+  if (ratio === pixelRatio) return;
+  pixelRatio = ratio;
+  resize();
+}
+
+function adaptResolution(changed: boolean, dt: number) {
+  warmUp -= dt;
+  if (!changed) {
+    stillFor += dt;
+    if (stillFor > 0.2) setRatio(FULL_RATIO);
+    return;
   }
+  // 멈춰 있다가 막 움직인 프레임의 시간은 움직임의 속도가 아니다.
+  if (stillFor === 0 && warmUp < 0) {
+    const isSlow = dt > 1 / 32;
+    slow = isSlow ? slow + dt : Math.max(0, slow - dt);
+    fast = dt < 1 / 50 ? fast + dt : 0;
+    if (slow > 1.2 && movingRatio > 1) {
+      if (movingRatio < FULL_RATIO) retryAfter = Math.min(60, retryAfter * 2);
+      movingRatio = Math.max(1, movingRatio - 0.5);
+      slow = fast = 0;
+    } else if (fast > retryAfter && movingRatio < FULL_RATIO) {
+      movingRatio = Math.min(FULL_RATIO, movingRatio + 0.5);
+      retryAfter = Math.min(60, retryAfter * 2);
+      slow = fast = 0;
+    }
+  }
+  stillFor = 0;
+  setRatio(movingRatio);
 }
 
 /** 지난 프레임과 달라진 것이 있는지. 회전 감속의 끝자락처럼 눈에 안 띄는 변화는 무시한다. */
@@ -478,9 +512,14 @@ let lastState: number[] = [];
 function hasChanged() {
   const { position: c, aspect } = camera;
   const { target: t } = controls;
-  const state = [timeline, explode, section, aspect, c.x, c.y, c.z, t.x, t.y, t.z];
-  const changed = state.some((v, i) => !(Math.abs(v - lastState[i]) < 1e-3));
-  if (changed) lastState = state;
+  // 카메라는 화면에서 약 1/4 픽셀에 해당하는 거리보다 적게 움직이면 멈춘 것으로 본다.
+  const step = c.distanceTo(t) * 1e-4;
+  const moved = (values: number[], from: number, tolerance: number) =>
+    values.some((v, i) => !(Math.abs(v - lastState[from + i]) < tolerance));
+  const scene = [timeline, explode, section, aspect];
+  const eye = [c.x, c.y, c.z, t.x, t.y, t.z];
+  const changed = moved(scene, 0, 1e-4) || moved(eye, scene.length, step);
+  if (changed) lastState = [...scene, ...eye];
   return changed;
 }
 
@@ -552,12 +591,14 @@ renderer.setAnimationLoop((now) => {
     controls.target.lerpVectors(flight.fromLook, flight.toLook, k);
     if (flight.t === 1) flight = null;
   }
+  // 관성이 프레임 속도와 상관없이 같은 시간에 잦아들게 한다.
+  controls.dampingFactor = 1 - Math.pow(0.93, Math.max(dt, 0.001) * 60);
   controls.update();
   camera.updateMatrixWorld();
   placeLabels(progress, cuts);
   placeSectionLabels(cuts);
   const changed = hasChanged();
-  if (changed) adaptResolution(dt);
+  adaptResolution(changed, dt);
   still.render(changed);
 });
 

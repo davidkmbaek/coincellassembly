@@ -83,6 +83,7 @@ function gasketProfile(crimped: boolean) {
   const g = SPEC.gasket;
   const y0 = LAYER.gasket;
   const y1 = y0 + g.lip;
+  const innerTop = y0 + (g.wallTop - y0) * g.innerRatio;
   const mid = (g.innerRadius + g.outerRadius) / 2;
   const inner = g.outerRadius - g.wall;
   const arc = (radius: number): Corner[] =>
@@ -96,7 +97,9 @@ function gasketProfile(crimped: boolean) {
     ...arc(g.outerRadius),
     ...arc(inner).reverse(),
     [inner, y1, 0.08],
-    [g.innerRadius, y1, 0.08],
+    [g.innerRadius + g.innerWall, y1, 0.08],
+    [g.innerRadius + g.innerWall, innerTop, 0.12],
+    [g.innerRadius, innerTop, 0.12],
     [g.innerRadius, y0, 0.08],
     [mid, y0],
   ]);
