@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Crimper } from './crimper';
 import { createParts, type Part } from './parts';
 import { StillRenderer } from './render';
 import { LAYER, SPEC } from './spec';
@@ -20,6 +21,7 @@ const renderer = new THREE.WebGLRenderer({ powerPreference: 'high-performance' }
 let pixelRatio = Math.min(devicePixelRatio, 2);
 renderer.setPixelRatio(pixelRatio);
 renderer.shadowMap.enabled = true;
+renderer.localClippingEnabled = true;
 renderer.transmissionResolutionScale = 0.5; // 가스켓 뒤로 비치는 상은 절반 해상도로 충분하다
 stage.prepend(renderer.domElement);
 
@@ -114,7 +116,7 @@ function poseContact(part: Part, i: number, p: number) {
   contacts[i].position.x = x;
   contacts[i].position.z = z;
   const seated = part.id !== 'can' && p > 0.5;
-  contacts[i].material.opacity = seated ? 0 : 0.6 * (1 - smoothstep(y - part.restY, 0.1, 5));
+  contacts[i].material.opacity = seated ? 0 : 0.6 * (1 - smoothstep(y - part.restY, 0.1, 5)) * (part.id === 'can' ? 1 - section : 1);
 }
 
 // ───────── 피펫과 전해액 방울 ─────────
@@ -131,25 +133,63 @@ const liquidMaterial = new THREE.MeshPhysicalMaterial({
 });
 pipette.add(tip);
 scene.add(pipette);
-const DROPS = 5;
 const TIP_Y = 7;
-const drops = Array.from({ length: DROPS }, () => {
+const WET_SURFACE = LAYER.separator + SPEC.separator.thickness;
+/** 방울이 떨어지는 자리 [x, z]: 가운데와 네 방향 */
+const DROP_SPOTS = [[0, 0], [4.6, 0], [0, 4.6], [-4.6, 0], [0, -4.6]];
+const DROP_FIRST = 0.18;
+const DROP_EVERY = 0.12;
+const DROP_FALL = 0.06;
+const drops = DROP_SPOTS.map(() => {
   const drop = new THREE.Mesh(new THREE.SphereGeometry(0.75, 40, 28), liquidMaterial);
   scene.add(drop);
   return drop;
 });
+const wetSpots = DROP_SPOTS.map(([x, z]) => new THREE.Vector3(x, z, 0));
 
 function poseElectrolyte(p: number) {
   const active = p > 0 && p < 1;
   pipette.visible = active;
-  const inOut = smoothstep(p, 0, 0.2) * (1 - smoothstep(p, 0.82, 1));
-  pipette.position.set(0, lerp(45, TIP_Y, inOut), 0);
+  // 방울을 놓고 나면 다음 자리로 옮겨 간다.
+  const at = clamp((p - DROP_FIRST) / DROP_EVERY - 0.1, 0, DROP_SPOTS.length - 1);
+  const from = DROP_SPOTS[Math.floor(at)];
+  const to = DROP_SPOTS[Math.ceil(at)];
+  const k = smoothstep(at % 1, 0.05, 0.6);
+  const height = smoothstep(p, 0, 0.13) * (1 - smoothstep(p, 0.8, 1));
+  pipette.position.set(lerp(from[0], to[0], k), lerp(45, TIP_Y, height), lerp(from[1], to[1], k));
+
   drops.forEach((drop, i) => {
-    const q = (p - 0.22 - i * 0.1) / 0.14;
-    drop.visible = active && q > 0 && q < 1;
-    drop.position.y = lerp(TIP_Y - 0.3, LAYER.separator + SPEC.separator.thickness, q * q);
+    const release = DROP_FIRST + i * DROP_EVERY;
+    const fall = (p - release) / DROP_FALL;
+    const soak = (p - release - DROP_FALL) / 0.09;
+    const [x, z] = DROP_SPOTS[i];
+    drop.visible = active && fall > -0.6 && soak < 1;
+    if (soak > 0) {
+      // 닿으면 납작하게 퍼지며 스며든다.
+      drop.position.set(x, WET_SURFACE, z);
+      drop.scale.set(1 + soak * 1.8, Math.max(0.01, 0.55 * (1 - soak)), 1 + soak * 1.8);
+    } else {
+      const f = Math.max(0, fall);
+      drop.position.set(x, lerp(TIP_Y - 0.4, WET_SURFACE, f * f), z);
+      drop.scale.setScalar(clamp(1 + fall / 0.6, 0.01, 1));
+    }
+    const spread = clamp((p - release - DROP_FALL) / (0.98 - release - DROP_FALL), 0, 1);
+    wetSpots[i].z = 8.6 * Math.pow(spread, 0.6);
   });
-  parts.setWetness(smoothstep(p, 0.32, 0.85));
+  parts.setWetness(wetSpots, smoothstep(p, 0.2, 0.95));
+}
+
+// ───────── 크림퍼 ─────────
+const crimper = new Crimper();
+scene.add(crimper.object);
+let cellLift = 0;
+/** 크림핑 전에 분해도로 건너뛰면 가장자리를 말았다 펴는 모습을 보이지 않는다. */
+let skipCrimp = false;
+
+function poseCrimper(p: number) {
+  const { lift, crimp } = crimper.pose(exploded || explode > 0 ? Math.round(p) : p);
+  cellLift = lift;
+  parts.setCrimp(skipCrimp ? 0 : crimp * (1 - smoothstep(explode, 0, 0.35)));
 }
 
 // ───────── 상태: timeline 하나로 모든 단계의 자세를 계산하므로 앞뒤로 자유롭게 움직인다 ─────────
@@ -158,13 +198,18 @@ let target = 0;
 let explode = 0;
 let exploded = false;
 let playing = false;
+/** 단면 보기의 진행 정도(0~1)와 켜짐 여부 */
+let section = 0;
+let sectioned = false;
+/** 연출이 있는 단계는 다른 단계보다 천천히 진행한다. */
+const PACE = STEPS.map((s) => (s.effect === 'crimp' ? 5 : s.effect === 'electrolyte' ? 3.4 : 1));
 
 /** 들어 올리고 → 옮기고 → 내려놓기 */
 function posePart(part: Part) {
   // 한 단계의 끝에 잠깐 멈추는 시간을 둔다.
   const p = clamp((timeline - stepOfPart.get(part)! + 1) / 0.85, 0, 1);
   const home = homes.get(part)!;
-  const seat = part.seatY + part.explodeY * smoothstep(explode, 0, 1);
+  const seat = part.seatY + part.explodeY * smoothstep(explode, 0, 1) + cellLift;
   const across = smoothstep(p, 0.15, 0.62);
   const top = 11;
   const y = p < 0.4
@@ -175,6 +220,15 @@ function posePart(part: Part) {
   return p;
 }
 
+/** 자리에 놓인 부품만 앞쪽 절반을 잘라 낸다. */
+function cutPart(part: Part) {
+  const settled = smoothstep(timeline - stepOfPart.get(part)! + 1, 0.85, 1);
+  const cut = settled * section;
+  part.cutPlane.constant = cut > 0 ? part.object.position.z + (part.radius + 0.5) * (1 - cut) : 1e4;
+  for (const face of part.faces) face.mesh.visible = cut === 1;
+  return cut;
+}
+
 // ───────── 카메라 ─────────
 const camera = new THREE.PerspectiveCamera(32, 1, 1, 900);
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -183,11 +237,13 @@ controls.minDistance = 18;
 controls.maxDistance = 260;
 controls.maxPolarAngle = Math.PI * 0.49;
 
-type View = 'overview' | 'close' | 'exploded';
+type View = 'overview' | 'close' | 'exploded' | 'press' | 'section';
 const VIEWS: Record<View, { dir: [number, number, number]; look: number; distance: number }> = {
   overview: { dir: [0, 1, 0.8], look: 0, distance: 156 },
   close: { dir: [0.25, 0.95, 1], look: 1.5, distance: 66 },
   exploded: { dir: [0.35, 0.34, 1], look: 16, distance: 90 },
+  press: { dir: [0.3, 0.5, 1], look: 5, distance: 74 },
+  section: { dir: [0.1, 0.34, 1], look: 1.8, distance: 52 },
 };
 let view: View = 'overview';
 let flight: { from: THREE.Vector3; fromLook: THREE.Vector3; to: THREE.Vector3; toLook: THREE.Vector3; t: number } | null = null;
@@ -196,7 +252,7 @@ function flyTo(next: View, instant = false) {
   view = next;
   const v = VIEWS[next];
   // 세로로 긴 화면에서는 가로 폭이 잘리지 않도록 물러난다.
-  const fit = Math.max(1, (next === 'exploded' ? 0.75 : 1.25) / camera.aspect);
+  const fit = Math.max(1, { exploded: 0.75, section: 1.45, overview: 1.25, close: 1.25, press: 1.1 }[next] / camera.aspect);
   const toLook = new THREE.Vector3(0, v.look, 0);
   const to = new THREE.Vector3(...v.dir).normalize().multiplyScalar(v.distance * fit).add(toLook);
   if (instant || reducedMotion) {
@@ -211,7 +267,10 @@ controls.addEventListener('start', () => (flight = null));
 
 function viewForState(): View {
   if (exploded) return 'exploded';
-  return target === 0 ? 'overview' : 'close';
+  if (target === 0) return 'overview';
+  if (sectioned) return 'section';
+  const pressing = target === crimpStep && timeline > crimpStep - 1 && timeline < crimpStep;
+  return pressing ? 'press' : 'close';
 }
 
 // ───────── 화면 요소 ─────────
@@ -231,6 +290,17 @@ const labels = parts.list.map((part) => {
   el.textContent = part.name;
   $('labels').append(el);
   return el;
+});
+
+const SVG = 'http://www.w3.org/2000/svg';
+const leaders = parts.list.map(() => {
+  const g = document.createElementNS(SVG, 'g');
+  const line = document.createElementNS(SVG, 'polyline');
+  const dot = document.createElementNS(SVG, 'circle');
+  dot.setAttribute('r', '3');
+  g.append(line, dot);
+  document.getElementById('leaders')!.append(g);
+  return { g, line, dot };
 });
 
 let shownStep = -1;
@@ -258,6 +328,7 @@ function showStep(i: number) {
 function syncButtons() {
   $('explode').setAttribute('aria-pressed', String(exploded));
   $('explode').textContent = exploded ? '다시 합치기' : '분해도';
+  $('section').setAttribute('aria-pressed', String(sectioned));
   $('play').textContent = playing ? '일시 정지' : '자동 재생';
 }
 
@@ -280,8 +351,16 @@ $('next').addEventListener('click', () => goTo(shownStep + 1));
 $('reset-view').addEventListener('click', () => flyTo(viewForState()));
 $('explode').addEventListener('click', () => {
   const next = !exploded;
+  skipCrimp = next && timeline <= crimpStep - 1;
   goTo(LAST);
   exploded = next;
+  syncButtons();
+  refreshView();
+});
+$('section').addEventListener('click', () => {
+  sectioned = !sectioned;
+  // 아직 조립된 것이 없으면 완성된 셀의 단면을 보여 준다.
+  if (sectioned && target === 0) goTo(LAST);
   syncButtons();
   refreshView();
 });
@@ -303,12 +382,47 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft') goTo(shownStep - 1);
 });
 
+/** 금형이 움직이는 동안에는 이름표가 화면을 가리지 않게 숨긴다. */
+const hasSectionLabel = (cut: number) => cut === 1 && explode === 0 && cellLift === 0;
+
 const anchor = new THREE.Vector3();
 const cameraRight = new THREE.Vector3();
-function placeLabels(progress: number[]) {
+/** 단면에서 부품은 얇게 겹쳐 있으므로 이름을 오른쪽에 세로로 늘어놓고 선으로 잇는다. */
+function placeSectionLabels(cuts: number[]) {
+  const { clientWidth: w, clientHeight: h } = stage;
+  const shown = parts.list
+    .map((part, i) => ({ part, i }))
+    .filter(({ i }) => hasSectionLabel(cuts[i]))
+    .sort((a, b) => b.part.pointer[1] - a.part.pointer[1]);
+  const small = w < 600;
+  const row = small ? 24 : 32;
+  const toScreen = (x: number, y: number): [number, number] => {
+    anchor.set(x, y, 0).project(camera);
+    return [((anchor.x + 1) / 2) * w, ((1 - anchor.y) / 2) * h];
+  };
+  const [columnX, middleY] = toScreen(12, 1.6 + cellLift);
+  const listed = new Set<number>();
+  shown.forEach(({ part, i }, k) => {
+    listed.add(i);
+    const [x, y] = toScreen(part.pointer[0], part.pointer[1] + cellLift);
+    const labelX = Math.max(x + 16, Math.min(columnX, w - (small ? 84 : 120)));
+    const labelY = middleY + (k - (shown.length - 1) / 2) * row;
+    const elbow = labelX - (small ? 6 : 14);
+    leaders[i].line.setAttribute('points', `${x},${y} ${elbow},${labelY} ${labelX},${labelY}`);
+    leaders[i].dot.setAttribute('cx', String(x));
+    leaders[i].dot.setAttribute('cy', String(y));
+    labels[i].style.left = `${labelX}px`;
+    labels[i].style.top = `${labelY}px`;
+    labels[i].classList.add('visible', 'side');
+  });
+  leaders.forEach(({ g }, i) => g.classList.toggle('visible', listed.has(i)));
+}
+
+function placeLabels(progress: number[], cuts: number[]) {
   const { clientWidth: w, clientHeight: h } = stage;
   cameraRight.setFromMatrixColumn(camera.matrixWorld, 0);
   parts.list.forEach((part, i) => {
+    if (hasSectionLabel(cuts[i])) return;
     const onTable = progress[i] === 0;
     const spread = explode > 0.6 && progress[i] === 1;
     const el = labels[i];
@@ -342,7 +456,7 @@ let lastState: number[] = [];
 function hasChanged() {
   const { position: c, aspect } = camera;
   const { target: t } = controls;
-  const state = [timeline, explode, aspect, c.x, c.y, c.z, t.x, t.y, t.z];
+  const state = [timeline, explode, section, aspect, c.x, c.y, c.z, t.x, t.y, t.z];
   const changed = state.some((v, i) => !(Math.abs(v - lastState[i]) < 1e-3));
   if (changed) lastState = state;
   return changed;
@@ -364,10 +478,17 @@ function advance(dt: number) {
     ? wantExplode
     : explode + clamp(wantExplode - explode, -dt / 1.1, dt / 1.1);
 
+  if (explode === 1 || !exploded) skipCrimp = false;
+  const wantSection = sectioned ? 1 : 0;
+  section = reducedMotion ? wantSection : section + clamp(wantSection - section, -dt / 0.6, dt / 0.6);
+
   // 분해된 상태라면 먼저 합친 뒤에 단계를 옮긴다.
   if (explode === 0 || exploded) {
     const gap = target - timeline;
-    const speed = playing ? 0.42 : Math.max(0.62, Math.abs(gap) * 1.1);
+    const current = clamp(gap > 0 ? Math.floor(timeline) + 1 : Math.ceil(timeline), 0, LAST);
+    // 분해도로 갈 때나 여러 단계를 건너뛸 때는 연출을 기다리지 않는다.
+    const pace = exploded || Math.abs(gap) > 1.001 && !playing ? 1 : PACE[current];
+    const speed = (playing ? 0.42 : Math.max(0.62, Math.abs(gap) * 1.1)) / pace;
     timeline = reducedMotion && !playing ? target : timeline + clamp(gap, -speed * dt, speed * dt);
   }
   if (playing) {
@@ -386,11 +507,13 @@ renderer.setAnimationLoop((now) => {
   const dt = Math.min(clock.getDelta(), 0.1);
   advance(dt);
 
+  poseCrimper(clamp(timeline - crimpStep + 1, 0, 1));
   const progress = parts.list.map(posePart);
+  const cuts = parts.list.map(cutPart);
   parts.list.forEach((part, i) => poseContact(part, i, progress[i]));
   poseElectrolyte(clamp(timeline - electrolyteStep + 1, 0, 1));
-  parts.setCrimp(smoothstep(timeline - crimpStep + 1, 0.15, 0.8) * (1 - smoothstep(explode, 0, 0.35)));
 
+  refreshView();
   if (flight) {
     flight.t = Math.min(1, flight.t + dt / 1.3);
     const k = smoothstep(flight.t, 0, 1);
@@ -400,7 +523,8 @@ renderer.setAnimationLoop((now) => {
   }
   controls.update();
   camera.updateMatrixWorld();
-  placeLabels(progress);
+  placeLabels(progress, cuts);
+  placeSectionLabels(cuts);
   const changed = hasChanged();
   if (changed) adaptResolution(dt);
   still.render(changed);

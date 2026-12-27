@@ -87,8 +87,12 @@ export function lathe(
   return geo;
 }
 
-export function disc(radius: number, thickness: number, round = 0.06): THREE.BufferGeometry {
+export function discProfile(radius: number, thickness: number, round = 0.06): THREE.Vector2[] {
   const h = thickness / 2;
   const r = Math.min(round, h * 0.8);
-  return lathe(roundPath([[0, -h], [radius, -h, r], [radius, h, r], [0, h]]), 0);
+  return roundPath([[0, -h], [radius, -h, r], [radius, h, r], [0, h]]);
+}
+
+export function disc(radius: number, thickness: number, round?: number): THREE.BufferGeometry {
+  return lathe(discProfile(radius, thickness, round), 0);
 }
