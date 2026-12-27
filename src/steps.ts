@@ -3,6 +3,8 @@ import type { PartId } from './parts';
 export interface Step {
   title: string;
   text: string;
+  /** 3D 없이 글로만 보여 줄 때 쓸 설명 */
+  plainText?: string;
   /** 이 단계에서 움직이는 부품. 전해액과 크림핑은 별도로 연출한다. */
   part?: PartId;
   effect?: 'electrolyte' | 'crimp';
@@ -62,6 +64,7 @@ export const STEPS: Step[] = [
   {
     title: '크림핑',
     text: '크림퍼로 눌러 캔 가장자리를 안쪽으로 말아 넣습니다. 가스켓이 눌리면서 셀이 밀봉됩니다. 과정이 보이도록 금형은 절반만 그렸습니다.',
+    plainText: '크림퍼로 눌러 캔 가장자리를 안쪽으로 말아 넣습니다. 가스켓이 눌리면서 셀이 밀봉됩니다.',
     effect: 'crimp',
   },
 ];

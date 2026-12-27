@@ -4,19 +4,33 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>코인셀 조립 3D</title>
-    <link rel="icon" href="data:," />
+    <meta name="description" content="CR2032 코인셀의 조립 과정을 양극 캔부터 크림핑까지 3D로 단계별로 보여줍니다. 분해도와 단면도 볼 수 있습니다." />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="ko_KR" />
+    <meta property="og:title" content="코인셀 조립 3D" />
+    <meta property="og:description" content="CR2032 코인셀의 조립 과정을 양극 캔부터 크림핑까지 3D로 단계별로 보여줍니다. 분해도와 단면도 볼 수 있습니다." />
+    <meta property="og:url" content="https://davidkmbaek.github.io/coincellassembly/" />
+    <meta property="og:image" content="https://davidkmbaek.github.io/coincellassembly/preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   </head>
   <body>
+    <noscript>이 페이지를 보려면 자바스크립트를 켜 주세요.</noscript>
     <main id="app">
-      <section id="stage" aria-label="코인셀 3D 화면">
-        <svg id="leaders" aria-hidden="true"></svg>
-        <div id="labels" aria-hidden="true"></div>
+      <div id="viewer">
+        <section id="stage" aria-label="코인셀 3D 화면">
+          <svg id="leaders" aria-hidden="true"></svg>
+          <div id="labels" aria-hidden="true"></div>
+          <p id="notice" role="status">3D 화면을 준비하고 있습니다</p>
+        </section>
         <div id="view-tools">
           <button id="explode" type="button" aria-pressed="false">분해도</button>
           <button id="section" type="button" aria-pressed="false">단면 보기</button>
           <button id="reset-view" type="button">시점 초기화</button>
         </div>
-      </section>
+      </div>
       <aside id="panel">
         <header>
           <h1>코인셀 조립</h1>
@@ -34,6 +48,6 @@
         </nav>
       </aside>
     </main>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/boot.ts"></script>
   </body>
 </html>

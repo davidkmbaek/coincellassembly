@@ -7,7 +7,6 @@ import { LAYER, SPEC } from './spec';
 import { STEPS } from './steps';
 import { createStudio, useNearbyReflections } from './studio';
 import { benchMat } from './textures';
-import './style.css';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
@@ -29,6 +28,22 @@ const scene = new THREE.Scene();
 const BACKDROP = new THREE.Color(0x4a5452);
 scene.background = BACKDROP;
 scene.environment = createStudio(renderer);
+
+const notice = $('notice');
+let lostTimer = 0;
+renderer.domElement.addEventListener('webglcontextlost', () => {
+  lostTimer = window.setTimeout(() => {
+    notice.textContent = '3D 화면이 중단되었습니다. 페이지를 새로고침해 주세요.';
+    notice.hidden = false;
+  }, 2500);
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  // 그려서 만든 환경 반사는 저절로 복구되지 않으므로 다시 만든다.
+  clearTimeout(lostTimer);
+  notice.hidden = true;
+  scene.environment = createStudio(renderer);
+  still.resize();
+});
 
 const sun = new THREE.DirectionalLight(0xfff8ee, 2.2);
 sun.position.set(-35, 70, 30);
@@ -234,7 +249,7 @@ const camera = new THREE.PerspectiveCamera(32, 1, 1, 900);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.minDistance = 18;
-controls.maxDistance = 260;
+controls.maxDistance = 480;
 controls.maxPolarAngle = Math.PI * 0.49;
 
 type View = 'overview' | 'close' | 'exploded' | 'press' | 'section';
@@ -248,11 +263,16 @@ const VIEWS: Record<View, { dir: [number, number, number]; look: number; distanc
 let view: View = 'overview';
 let flight: { from: THREE.Vector3; fromLook: THREE.Vector3; to: THREE.Vector3; toLook: THREE.Vector3; t: number } | null = null;
 
+/** 가로로 좁은 화면에서 양옆이 잘리지 않도록 물러나는 배율 */
+function fitScale(v: View, aspect: number) {
+  const needed = { exploded: 0.75, section: 1.45, overview: 1.25, close: 1.25, press: 1.1 }[v];
+  return Math.max(1, needed / aspect);
+}
+
 function flyTo(next: View, instant = false) {
   view = next;
   const v = VIEWS[next];
-  // 세로로 긴 화면에서는 가로 폭이 잘리지 않도록 물러난다.
-  const fit = Math.max(1, { exploded: 0.75, section: 1.45, overview: 1.25, close: 1.25, press: 1.1 }[next] / camera.aspect);
+  const fit = fitScale(next, camera.aspect);
   const toLook = new THREE.Vector3(0, v.look, 0);
   const to = new THREE.Vector3(...v.dir).normalize().multiplyScalar(v.distance * fit).add(toLook);
   if (instant || reducedMotion) {
@@ -378,6 +398,8 @@ $('play').addEventListener('click', () => {
   refreshView();
 });
 addEventListener('keydown', (e) => {
+  // Alt+화살표 같은 브라우저 단축키는 건드리지 않는다.
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   if (e.key === 'ArrowRight') goTo(shownStep + 1);
   else if (e.key === 'ArrowLeft') goTo(shownStep - 1);
 });
@@ -464,9 +486,18 @@ function hasChanged() {
 
 function resize() {
   const { clientWidth: w, clientHeight: h } = stage;
+  if (!w || !h) return;
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(w, h);
   still.resize();
+  // 보고 있던 각도는 그대로 두고 거리만 새 화면 비율에 맞춘다.
+  const ratio = fitScale(view, w / h) / fitScale(view, camera.aspect);
+  const refit = (p: THREE.Vector3, look: THREE.Vector3) => p.sub(look).multiplyScalar(ratio).add(look);
+  if (flight) {
+    refit(flight.from, flight.fromLook);
+    refit(flight.to, flight.toLook);
+  }
+  refit(camera.position, controls.target);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -533,3 +564,4 @@ renderer.setAnimationLoop((now) => {
 resize();
 flyTo('overview', true);
 showStep(0);
+notice.hidden = true;
