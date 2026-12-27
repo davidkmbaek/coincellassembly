@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { HandAssembly, travel, type Item } from './assemble';
 import { Crimper } from './crimper';
 import { createParts, type Part } from './parts';
 import { StillRenderer } from './render';
@@ -95,6 +96,45 @@ parts.list.forEach((part, i) => {
   homes.set(part, new THREE.Vector3(Math.cos(a) * RING * 1.15, part.restY + TABLE_GAP, Math.sin(a) * RING));
   scene.add(part.object);
 });
+
+/** 조립 순서대로 놓은 원래 자리 */
+const orderedSpots = parts.list.map((part) => homes.get(part)!.clone());
+/** 자리를 바꾸는 중인 부품들의 출발점과 도착점. t가 1이면 다 옮긴 것이다. */
+const move = { from: orderedSpots, to: orderedSpots, t: 1 };
+
+function moveHomes(to: THREE.Vector3[]) {
+  move.from = parts.list.map((part) => homes.get(part)!.clone());
+  move.to = to;
+  move.t = 0;
+}
+
+/** 이웃한 부품이 조립 순서대로 이어지지 않게 섞는다. */
+function shuffledSpots() {
+  const n = parts.list.length;
+  const order = parts.list.map((_, i) => i); // order[자리] = 부품
+  do {
+    for (let i = n - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+  } while (order.some((part, i) => order[(i + 1) % n] === (part + 1) % n));
+  return parts.list.map((_, part) => orderedSpots[order.indexOf(part)]);
+}
+
+function poseHomes(dt: number) {
+  if (move.t === 1) return;
+  move.t = reducedMotion ? 1 : Math.min(1, move.t + dt / 1.1);
+  const k = smoothstep(move.t, 0, 1);
+  parts.list.forEach((part, i) => {
+    // 서로 뚫고 지나가지 않도록 부품마다 다른 높이로 옮긴다.
+    const lift = move.t === 1 ? 0 : (3 + i * 3) * Math.sin(Math.PI * k);
+    homes.get(part)!.set(
+      lerp(move.from[i].x, move.to[i].x, k),
+      part.restY + TABLE_GAP + lift,
+      lerp(move.from[i].z, move.to[i].z, k),
+    );
+  });
+}
 const stepOfPart = new Map(parts.list.map((p) => [p, STEPS.findIndex((s) => s.part === p.id)]));
 const electrolyteStep = STEPS.findIndex((s) => s.effect === 'electrolyte');
 const crimpStep = STEPS.findIndex((s) => s.effect === 'crimp');
@@ -150,6 +190,25 @@ const liquidMaterial = new THREE.MeshPhysicalMaterial({
 pipette.add(tip);
 scene.add(pipette);
 const TIP_Y = 7;
+const spot = new THREE.Vector3();
+
+/** 직접 조립에서 피펫을 꽂아 두는 전해액 병. 부품들의 바깥쪽에 둔다. */
+const PIPETTE_HOME = new THREE.Vector3(49, 0.8, 0);
+const bottle = new THREE.Group();
+{
+  const glass = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.6, 2.6, 6, 48, 1, true),
+    new THREE.MeshPhysicalMaterial({
+      color: 0xf2f6f6, roughness: 0.1, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false,
+    }),
+  );
+  glass.position.y = 3.05;
+  const liquid = new THREE.Mesh(new THREE.CylinderGeometry(2.45, 2.45, 3.4, 48), liquidMaterial);
+  liquid.position.y = 1.8;
+  bottle.add(glass, liquid);
+  bottle.position.set(PIPETTE_HOME.x, 0, PIPETTE_HOME.z);
+  scene.add(bottle);
+}
 const WET_SURFACE = LAYER.separator + SPEC.separator.thickness;
 /** 방울이 떨어지는 자리 [x, z]: 가운데와 네 방향 */
 const DROP_SPOTS = [[0, 0], [4.6, 0], [0, 4.6], [-4.6, 0], [0, -4.6]];
@@ -165,14 +224,23 @@ const wetSpots = DROP_SPOTS.map(([x, z]) => new THREE.Vector3(x, z, 0));
 
 function poseElectrolyte(p: number) {
   const active = p > 0 && p < 1;
-  pipette.visible = active;
+  pipette.visible = active || manual;
+  bottle.visible = manual;
   // 방울을 놓고 나면 다음 자리로 옮겨 간다.
   const at = clamp((p - DROP_FIRST) / DROP_EVERY - 0.1, 0, DROP_SPOTS.length - 1);
   const from = DROP_SPOTS[Math.floor(at)];
   const to = DROP_SPOTS[Math.ceil(at)];
   const k = smoothstep(at % 1, 0.05, 0.6);
   const height = smoothstep(p, 0, 0.13) * (1 - smoothstep(p, 0.8, 1));
-  pipette.position.set(lerp(from[0], to[0], k), lerp(45, TIP_Y, height), lerp(from[1], to[1], k));
+  spot.set(lerp(from[0], to[0], k), TIP_Y, lerp(from[1], to[1], k));
+  if (manual) {
+    // 직접 조립할 때는 놓은 자리에서 시작하고, 다 쓰면 병에 다시 꽂는다.
+    const start = (p < 0.5 && hand.placingFrom(pipetteItem)) || PIPETTE_HOME;
+    if (!active) pipette.position.copy(PIPETTE_HOME);
+    else travel(pipette.position, start, spot, height);
+  } else {
+    pipette.position.set(spot.x, lerp(45, TIP_Y, height), spot.z);
+  }
 
   drops.forEach((drop, i) => {
     const release = DROP_FIRST + i * DROP_EVERY;
@@ -217,15 +285,28 @@ let playing = false;
 /** 단면 보기의 진행 정도(0~1)와 켜짐 여부 */
 let section = 0;
 let sectioned = false;
+/** 직접 조립 중인지. 마지막 부품을 놓은 뒤 크림핑이 끝날 때까지 이어진다. */
+let manual = false;
 /** 연출이 있는 단계는 다른 단계보다 천천히 진행한다. */
 const PACE = STEPS.map((s) => (s.effect === 'crimp' ? 5 : s.effect === 'electrolyte' ? 3.4 : 1));
 
+const partItems = new Map(parts.list.map((part): [Part, Item] => [part, {
+  object: part.object, home: homes.get(part)!, radius: part.radius, flips: part.flips, step: stepOfPart.get(part)!,
+}]));
+const pipetteItem: Item = {
+  object: pipette, home: PIPETTE_HOME, radius: 2.6, height: 15, step: electrolyteStep,
+};
+const items = [...partItems.values(), pipetteItem];
+const seatPoint = new THREE.Vector3();
+
 /** 들어 올리고 → 옮기고 → 내려놓기 */
-function posePart(part: Part) {
+function posePart(part: Part, dt: number) {
   // 한 단계의 끝에 잠깐 멈추는 시간을 둔다.
   const p = clamp((timeline - stepOfPart.get(part)! + 1) / 0.85, 0, 1);
   const home = homes.get(part)!;
   const seat = part.seatY + part.explodeY * smoothstep(explode, 0, 1) + cellLift;
+  const item = partItems.get(part)!;
+  if (hand.pose(item, p, seatPoint.set(0, seat, 0), target >= item.step, dt, reducedMotion)) return p;
   const across = smoothstep(p, 0.15, 0.62);
   const top = 11;
   const y = p < 0.4
@@ -287,6 +368,8 @@ function flyTo(next: View, instant = false) {
 controls.addEventListener('start', () => (flight = null));
 
 function viewForState(): View {
+  // 직접 조립하는 동안에는 남은 부품이 모두 보여야 한다.
+  if (manual && target < LAST) return 'overview';
   if (exploded) return 'exploded';
   if (target === 0) return 'overview';
   if (sectioned) return 'section';
@@ -313,6 +396,10 @@ const labels = parts.list.map((part) => {
   return el;
 });
 
+const pipetteLabel = document.createElement('span');
+pipetteLabel.textContent = '전해액';
+$('labels').append(pipetteLabel);
+
 const SVG = 'http://www.w3.org/2000/svg';
 const leaders = parts.list.map(() => {
   const g = document.createElementNS(SVG, 'g');
@@ -333,6 +420,7 @@ function showStep(i: number) {
     if (k === i) b.setAttribute('aria-current', 'step');
     else b.removeAttribute('aria-current');
   });
+  syncButtons(); // 단계 이름의 너비가 바뀔 수 있으므로 목록을 옮기기 전에 맞춘다
   const list = $('steps');
   const li = stepButtons[i].parentElement!;
   list.scrollTo({
@@ -342,8 +430,6 @@ function showStep(i: number) {
   });
   $('detail-title').textContent = STEPS[i].title;
   $('detail-text').textContent = STEPS[i].text;
-  $<HTMLButtonElement>('prev').disabled = i === 0;
-  $<HTMLButtonElement>('next').disabled = i === LAST;
 }
 
 function syncButtons() {
@@ -351,6 +437,18 @@ function syncButtons() {
   $('explode').textContent = exploded ? '다시 합치기' : '분해도';
   $('section').setAttribute('aria-pressed', String(sectioned));
   $('play').textContent = playing ? '일시 정지' : '자동 재생';
+  $('manual').setAttribute('aria-pressed', String(manual));
+  $('manual').textContent = manual ? '그만하기' : '직접 조립';
+  // 직접 조립하는 동안에는 순서를 건너뛰는 조작을 막고, 되돌리기(이전)만 남긴다.
+  const disable = (id: string, off: boolean) => ($<HTMLButtonElement>(id).disabled = off);
+  disable('prev', shownStep === 0 || (manual && target === LAST));
+  disable('next', manual || shownStep === LAST);
+  for (const id of ['play', 'explode', 'section']) disable(id, manual);
+  stepButtons.forEach((b, i) => {
+    b.disabled = manual;
+    // 직접 조립하는 동안에는 다음 순서를 알려 주지 않는다.
+    b.textContent = manual && i > shownStep ? '?' : STEPS[i].title;
+  });
 }
 
 function refreshView() {
@@ -366,6 +464,59 @@ function goTo(i: number) {
   syncButtons();
   refreshView();
 }
+
+// ───────── 직접 조립 ─────────
+const alertBox = $('order-alert');
+let alertTimer = 0;
+function showOrderAlert() {
+  clearTimeout(alertTimer);
+  alertBox.textContent = '조립 순서가 잘못되었습니다. 다른 부품을 먼저 놓아 주세요.';
+  alertBox.classList.add('visible');
+  alertTimer = window.setTimeout(hideOrderAlert, 2500);
+}
+function hideOrderAlert() {
+  clearTimeout(alertTimer);
+  alertBox.classList.remove('visible');
+  // 같은 문구라도 다음에 다시 읽어 주도록 비워 둔다.
+  alertTimer = window.setTimeout(() => (alertBox.textContent = ''), 250);
+}
+
+const hand = new HandAssembly(
+  stage, camera, items,
+  (item) => manual && move.t === 1 && target < item.step && timeline <= item.step - 1,
+  (item) => {
+    if (item.step !== target + 1) {
+      showOrderAlert();
+      return false;
+    }
+    hideOrderAlert();
+    // 놓을 것이 더 없으면 크림핑까지 이어서 완성한다.
+    goTo(items.some((other) => other.step > item.step) ? item.step : LAST);
+    return true;
+  },
+);
+
+function startManual() {
+  manual = true;
+  sectioned = false;
+  skipCrimp = false;
+  moveHomes(shuffledSpots());
+  goTo(0);
+  $('detail-title').textContent = '직접 조립';
+  $('detail-text').textContent =
+    '부품을 끌어 가운데 원 위에 순서대로 놓으세요. 전해액은 피펫을 끌어 놓습니다. 빈 곳을 드래그하면 화면이 회전합니다.';
+  flyTo('overview');
+}
+
+function stopManual() {
+  hand.cancel();
+  hideOrderAlert();
+  manual = false;
+  moveHomes(orderedSpots);
+  shownStep = -1; // 직접 조립 안내를 원래 설명으로 되돌린다
+  goTo(target);
+}
+$('manual').addEventListener('click', () => (manual ? stopManual() : startManual()));
 
 $('prev').addEventListener('click', () => goTo(shownStep - 1));
 $('next').addEventListener('click', () => goTo(shownStep + 1));
@@ -401,6 +552,7 @@ $('play').addEventListener('click', () => {
 addEventListener('keydown', (e) => {
   // Alt+화살표 같은 브라우저 단축키는 건드리지 않는다.
   if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (manual && (e.key === 'ArrowRight' || target === LAST)) return;
   if (e.key === 'ArrowRight') goTo(shownStep + 1);
   else if (e.key === 'ArrowLeft') goTo(shownStep - 1);
 });
@@ -458,6 +610,12 @@ function placeLabels(progress: number[], cuts: number[]) {
     el.style.left = `${((anchor.x + 1) / 2) * w}px`;
     el.style.top = `${((1 - anchor.y) / 2) * h}px`;
   });
+  pipetteLabel.classList.toggle('visible', manual && timeline <= electrolyteStep - 1);
+  anchor.copy(pipette.position);
+  anchor.z += pipetteItem.radius + 1;
+  anchor.project(camera);
+  pipetteLabel.style.left = `${((anchor.x + 1) / 2) * w}px`;
+  pipetteLabel.style.top = `${((1 - anchor.y) / 2) * h}px`;
 }
 
 // ───────── 갱신 ─────────
@@ -516,7 +674,7 @@ function hasChanged() {
   const step = c.distanceTo(t) * 1e-4;
   const moved = (values: number[], from: number, tolerance: number) =>
     values.some((v, i) => !(Math.abs(v - lastState[from + i]) < tolerance));
-  const scene = [timeline, explode, section, aspect];
+  const scene = [timeline, explode, section, aspect, Number(manual), move.t];
   const eye = [c.x, c.y, c.z, t.x, t.y, t.z];
   const changed = moved(scene, 0, 1e-4) || moved(eye, scene.length, step);
   if (changed) lastState = [...scene, ...eye];
@@ -555,16 +713,21 @@ function advance(dt: number) {
   // 분해된 상태라면 먼저 합친 뒤에 단계를 옮긴다.
   if (explode === 0 || exploded) {
     const gap = target - timeline;
+    // 부품을 빨리 이어서 놓아도 각 단계의 연출을 건너뛰지 않는다.
+    const building = manual && gap > 0;
     const current = clamp(gap > 0 ? Math.floor(timeline) + 1 : Math.ceil(timeline), 0, LAST);
     // 분해도로 갈 때나 여러 단계를 건너뛸 때는 연출을 기다리지 않는다.
-    const pace = exploded || Math.abs(gap) > 1.001 && !playing ? 1 : PACE[current];
-    const speed = (playing ? 0.42 : Math.max(0.62, Math.abs(gap) * 1.1)) / pace;
+    const pace = exploded || Math.abs(gap) > 1.001 && !playing && !building ? 1 : PACE[current];
+    const hurry = building ? Math.min(1, gap) : Math.abs(gap);
+    const speed = (playing ? 0.42 : Math.max(0.62, hurry * 1.1)) / pace;
     timeline = reducedMotion && !playing ? target : timeline + clamp(gap, -speed * dt, speed * dt);
   }
-  if (playing) {
+  if (playing || (manual && target === LAST)) {
     showStep(Math.min(LAST, Math.ceil(timeline)));
     if (timeline >= LAST) {
       playing = false;
+      if (manual) moveHomes(orderedSpots);
+      manual = false;
       syncButtons();
     }
   }
@@ -576,12 +739,21 @@ renderer.setAnimationLoop((now) => {
   clock.update(now);
   const dt = Math.min(clock.getDelta(), 0.1);
   advance(dt);
+  poseHomes(dt);
+  // 이번 프레임에 제자리로 돌아온 부품도 한 번은 그려야 하므로 자세를 정하기 전에 확인한다.
+  const handBusy = hand.busy;
+  (workSpot.material as THREE.MeshBasicMaterial).opacity = hand.holding ? 0.9 : 0.3;
 
   poseCrimper(clamp(timeline - crimpStep + 1, 0, 1));
-  const progress = parts.list.map(posePart);
+  const progress = parts.list.map((part) => posePart(part, dt));
   const cuts = parts.list.map(cutPart);
   parts.list.forEach((part, i) => poseContact(part, i, progress[i]));
-  poseElectrolyte(clamp(timeline - electrolyteStep + 1, 0, 1));
+  const dosing = clamp(timeline - electrolyteStep + 1, 0, 1);
+  poseElectrolyte(dosing);
+  // 떨어뜨리는 동안의 움직임은 poseElectrolyte가 정한다.
+  if (dosing === 0 || dosing === 1) {
+    hand.pose(pipetteItem, dosing, PIPETTE_HOME, target >= electrolyteStep, dt, reducedMotion);
+  }
 
   refreshView();
   if (flight) {
@@ -597,7 +769,7 @@ renderer.setAnimationLoop((now) => {
   camera.updateMatrixWorld();
   placeLabels(progress, cuts);
   placeSectionLabels(cuts);
-  const changed = hasChanged();
+  const changed = hasChanged() || handBusy;
   adaptResolution(changed, dt);
   still.render(changed);
 });
