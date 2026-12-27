@@ -1,0 +1,109 @@
+:root {
+  --ink: #1c2230;
+  --muted: #566069;
+  --accent: #26315f;
+  --surface: #eef1f0;
+  --line: #cbd2d0;
+  color: var(--ink);
+  font: 16px/1.6 Pretendard, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', system-ui, sans-serif;
+  word-break: keep-all;
+}
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--surface); }
+
+#app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  height: 100dvh;
+}
+#stage { position: relative; overflow: hidden; min-height: 0; }
+#stage canvas { display: block; position: absolute; inset: 0; touch-action: none; cursor: grab; }
+#stage canvas:active { cursor: grabbing; }
+
+#labels { position: absolute; inset: 0; pointer-events: none; }
+#labels span {
+  position: absolute;
+  transform: translate(-50%, 0);
+  padding: 1px 8px;
+  border-radius: 4px;
+  background: rgb(238 241 240 / .88);
+  font-size: 13px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity .2s;
+}
+#labels .visible { opacity: 1; }
+#labels .side { transform: translate(0, -50%); }
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: .45; cursor: default; }
+
+#view-tools { position: absolute; left: 20px; bottom: 20px; display: flex; gap: 8px; }
+#view-tools button { font-size: 14px; }
+#view-tools [aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+#panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 28px 24px 24px;
+  border-left: 1px solid var(--line);
+  min-height: 0;
+}
+h1 { font-size: 24px; line-height: 1.3; }
+header p { color: var(--muted); font-size: 14px; }
+
+#steps {
+  position: relative;
+  list-style: none;
+  padding: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  counter-reset: step -1;
+}
+#steps button {
+  counter-increment: step;
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 10px;
+  border-color: transparent;
+  background: none;
+  text-align: left;
+  color: var(--muted);
+}
+#steps button::before { content: counter(step); min-width: 1.3em; text-align: right; font-variant-numeric: tabular-nums; }
+#steps button.done { color: var(--ink); }
+#steps button[aria-current] { background: var(--accent); color: #fff; }
+#steps button:focus-visible { outline-offset: -2px; }
+
+#detail { border-top: 1px solid var(--line); padding-top: 16px; min-height: 158px; }
+h2 { font-size: 18px; margin-bottom: 4px; }
+#detail p { font-size: 15px; }
+
+nav { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 8px; }
+nav button { padding-inline: 6px; }
+#next { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+@media (max-width: 800px) {
+  #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  #panel { border-left: 0; border-top: 1px solid var(--line); padding: 14px 16px 16px; gap: 10px; }
+  header { display: flex; align-items: baseline; gap: 10px; }
+  h1 { font-size: 18px; }
+  #steps { display: flex; overflow: auto hidden; flex: none; }
+  #steps button { white-space: nowrap; }
+  #detail { min-height: 112px; padding-top: 10px; }
+  #view-tools { left: 12px; bottom: 12px; }
+  #labels span { font-size: 11px; padding: 0 5px; }
+}

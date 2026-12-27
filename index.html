@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>코인셀 조립 3D</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <main id="app">
+      <section id="stage" aria-label="코인셀 3D 화면">
+        <div id="labels" aria-hidden="true"></div>
+        <div id="view-tools">
+          <button id="explode" type="button" aria-pressed="false">분해도</button>
+          <button id="reset-view" type="button">시점 초기화</button>
+        </div>
+      </section>
+      <aside id="panel">
+        <header>
+          <h1>코인셀 조립</h1>
+          <p>CR2032, 리튬 금속 음극</p>
+        </header>
+        <ol id="steps"></ol>
+        <div id="detail" aria-live="polite">
+          <h2 id="detail-title"></h2>
+          <p id="detail-text"></p>
+        </div>
+        <nav aria-label="조립 단계 이동">
+          <button id="prev" type="button">이전</button>
+          <button id="play" type="button">자동 재생</button>
+          <button id="next" type="button">다음</button>
+        </nav>
+      </aside>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
