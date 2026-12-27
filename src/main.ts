@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createParts, type Part } from './parts';
+import { StillRenderer } from './render';
 import { LAYER, SPEC } from './spec';
 import { STEPS } from './steps';
+import { createStudio, useNearbyReflections } from './studio';
+import { benchMat } from './textures';
 import './style.css';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -12,22 +14,21 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const LAST = STEPS.length - 1;
 
 // ───────── 장면 ─────────
+useNearbyReflections();
 const stage = $('stage');
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ powerPreference: 'high-performance' });
+let pixelRatio = Math.min(devicePixelRatio, 2);
+renderer.setPixelRatio(pixelRatio);
 renderer.shadowMap.enabled = true;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.transmissionResolutionScale = 0.5; // 가스켓 뒤로 비치는 상은 절반 해상도로 충분하다
 stage.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-const BACKDROP = 0x74807f;
-scene.background = new THREE.Color(BACKDROP);
-scene.fog = new THREE.Fog(BACKDROP, 300, 600);
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
-scene.environmentIntensity = 0.75;
+const BACKDROP = new THREE.Color(0x4a5452);
+scene.background = BACKDROP;
+scene.environment = createStudio(renderer);
 
-const sun = new THREE.DirectionalLight(0xffffff, 2);
+const sun = new THREE.DirectionalLight(0xfff8ee, 2.2);
 sun.position.set(-35, 70, 30);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -36,17 +37,30 @@ sun.shadow.normalBias = 0.05;
 Object.assign(sun.shadow.camera, { left: -50, right: 50, top: 50, bottom: -50, near: 10, far: 160 });
 scene.add(sun);
 
-const table = new THREE.Mesh(
-  new THREE.CircleGeometry(600, 64),
-  new THREE.MeshStandardMaterial({ color: 0x56615f, roughness: 0.95 }),
-);
+const mat = benchMat().normalMap;
+mat.repeat.set(60, 60);
+const tableMaterial = new THREE.MeshStandardMaterial({
+  color: 0x434d4b, roughness: 0.85, normalMap: mat, normalScale: new THREE.Vector2(0.35, 0.35),
+});
+// 작업대가 멀어질수록 배경색으로 스며들어 지평선이 보이지 않게 한다.
+tableMaterial.onBeforeCompile = (shader) => {
+  shader.uniforms.backdrop = { value: BACKDROP };
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec2 vTable;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTable = position.xy;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying vec2 vTable;\nuniform vec3 backdrop;')
+    .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, backdrop, smoothstep(40.0, 260.0, length(vTable)));`);
+};
+const table = new THREE.Mesh(new THREE.CircleGeometry(600, 96), tableMaterial);
 table.rotation.x = -Math.PI / 2;
 table.receiveShadow = true;
 scene.add(table);
 
 const workSpot = new THREE.Mesh(
   new THREE.RingGeometry(12.6, 12.85, 128),
-  new THREE.MeshBasicMaterial({ color: 0xe4eae8, transparent: true, opacity: 0.55 }),
+  new THREE.MeshBasicMaterial({ color: 0xe4eae8, transparent: true, opacity: 0.3 }),
 );
 workSpot.rotation.x = -Math.PI / 2;
 workSpot.position.y = 0.02;
@@ -67,6 +81,42 @@ const stepOfPart = new Map(parts.list.map((p) => [p, STEPS.findIndex((s) => s.pa
 const electrolyteStep = STEPS.findIndex((s) => s.effect === 'electrolyte');
 const crimpStep = STEPS.findIndex((s) => s.effect === 'crimp');
 
+// 바닥에 닿은 부품 아래의 짙은 그늘
+const contactMap = (() => {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  // 반지름 1/1.3 지점이 부품 가장자리다.
+  g.addColorStop(0, 'rgba(0,0,0,1)');
+  g.addColorStop(0.74, 'rgba(0,0,0,1)');
+  g.addColorStop(0.8, 'rgba(0,0,0,.5)');
+  g.addColorStop(0.88, 'rgba(0,0,0,.18)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(canvas);
+})();
+const contacts = parts.list.map((part) => {
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(part.radius * 2.6, part.radius * 2.6),
+    new THREE.MeshBasicMaterial({ map: contactMap, transparent: true, depthWrite: false }),
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.01;
+  // 투명한 가스켓과 바닥에서 뜬 스프링은 안쪽까지 어두워지면 안 된다.
+  mesh.visible = part.id !== 'gasket' && part.id !== 'spring';
+  scene.add(mesh);
+  return mesh;
+});
+function poseContact(part: Part, i: number, p: number) {
+  const { x, y, z } = part.object.position;
+  contacts[i].position.x = x;
+  contacts[i].position.z = z;
+  const seated = part.id !== 'can' && p > 0.5;
+  contacts[i].material.opacity = seated ? 0 : 0.6 * (1 - smoothstep(y - part.restY, 0.1, 5));
+}
+
 // ───────── 피펫과 전해액 방울 ─────────
 const pipette = new THREE.Group();
 const tip = new THREE.Mesh(
@@ -77,14 +127,14 @@ const tip = new THREE.Mesh(
 );
 tip.position.y = 7.5;
 const liquidMaterial = new THREE.MeshPhysicalMaterial({
-  color: 0xdcebf0, roughness: 0.05, transparent: true, opacity: 0.8, clearcoat: 1,
+  color: 0x8fb3c2, roughness: 0.02, transmission: 0.9, ior: 1.4, thickness: 1.4,
 });
 pipette.add(tip);
 scene.add(pipette);
 const DROPS = 5;
 const TIP_Y = 7;
 const drops = Array.from({ length: DROPS }, () => {
-  const drop = new THREE.Mesh(new THREE.SphereGeometry(0.6, 24, 16), liquidMaterial);
+  const drop = new THREE.Mesh(new THREE.SphereGeometry(0.75, 40, 28), liquidMaterial);
   scene.add(drop);
   return drop;
 });
@@ -274,9 +324,35 @@ function placeLabels(progress: number[]) {
 }
 
 // ───────── 갱신 ─────────
+const still = new StillRenderer(renderer, scene, camera, sun, 13);
+
+/** 움직임이 느린 기기에서는 해상도를 단계적으로 낮춘다. */
+let slow = 0;
+function adaptResolution(dt: number) {
+  slow = dt > 1 / 32 ? slow + dt : Math.max(0, slow - dt);
+  if (slow > 1.2 && pixelRatio > 1) {
+    pixelRatio = Math.max(1, pixelRatio - 0.5);
+    slow = 0;
+    resize();
+  }
+}
+
+/** 지난 프레임과 달라진 것이 있는지. 회전 감속의 끝자락처럼 눈에 안 띄는 변화는 무시한다. */
+let lastState: number[] = [];
+function hasChanged() {
+  const { position: c, aspect } = camera;
+  const { target: t } = controls;
+  const state = [timeline, explode, aspect, c.x, c.y, c.z, t.x, t.y, t.z];
+  const changed = state.some((v, i) => !(Math.abs(v - lastState[i]) < 1e-3));
+  if (changed) lastState = state;
+  return changed;
+}
+
 function resize() {
   const { clientWidth: w, clientHeight: h } = stage;
+  renderer.setPixelRatio(pixelRatio);
   renderer.setSize(w, h);
+  still.resize();
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -311,6 +387,7 @@ renderer.setAnimationLoop((now) => {
   advance(dt);
 
   const progress = parts.list.map(posePart);
+  parts.list.forEach((part, i) => poseContact(part, i, progress[i]));
   poseElectrolyte(clamp(timeline - electrolyteStep + 1, 0, 1));
   parts.setCrimp(smoothstep(timeline - crimpStep + 1, 0.15, 0.8) * (1 - smoothstep(explode, 0, 0.35)));
 
@@ -324,7 +401,9 @@ renderer.setAnimationLoop((now) => {
   controls.update();
   camera.updateMatrixWorld();
   placeLabels(progress);
-  renderer.render(scene, camera);
+  const changed = hasChanged();
+  if (changed) adaptResolution(dt);
+  still.render(changed);
 });
 
 resize();

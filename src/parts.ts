@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { disc, lathe, roundPath, shell, type Corner } from './profile';
 import { LAYER, SPEC } from './spec';
+import * as surface from './textures';
 
 export type PartId =
   | 'can' | 'cathode' | 'separator' | 'gasket' | 'lithium' | 'spacer' | 'spring' | 'cap';
@@ -26,47 +27,8 @@ export interface PartSet {
   setWetness(amount: number): void;
 }
 
-const CRIMP_SAMPLES = 14;
-
-function noiseTexture(size: number, draw: (ctx: CanvasRenderingContext2D) => void): THREE.Texture {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, size, size);
-  draw(ctx);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
-  return tex;
-}
-
-/** 유리섬유처럼 가는 선이 엉킨 요철 */
-const fiberTexture = () =>
-  noiseTexture(1024, (ctx) => {
-    for (let i = 0; i < 9000; i++) {
-      const x = Math.random() * 1024;
-      const y = Math.random() * 1024;
-      const a = Math.random() * Math.PI * 2;
-      const l = 8 + Math.random() * 28;
-      ctx.strokeStyle = Math.random() > 0.5 ? 'rgba(255,255,255,.16)' : 'rgba(0,0,0,.16)';
-      ctx.lineWidth = 1 + Math.random() * 2;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
-      ctx.stroke();
-    }
-  });
-
-/** 무른 금속 표면의 잔 얼룩 */
-const grainTexture = () =>
-  noiseTexture(512, (ctx) => {
-    for (let i = 0; i < 14000; i++) {
-      ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,.14)' : 'rgba(0,0,0,.14)';
-      const s = 1 + Math.random() * 4;
-      ctx.fillRect(Math.random() * 512, Math.random() * 512, s, s);
-    }
-  });
+const CRIMP_SAMPLES = 18;
+const { smoothstep } = THREE.MathUtils;
 
 /** 펴진 형상에 크림핑된 형상을 모프 타깃으로 붙인다. 두 단면의 점 개수가 같아야 한다. */
 function withCrimp(make: (crimped: boolean) => THREE.BufferGeometry): THREE.BufferGeometry {
@@ -93,7 +55,13 @@ function canGeometry(centerY: number) {
     for (let i = 1; i <= CRIMP_SAMPLES; i++) {
       line.push(crimpPoint(r - SPEC.crimp.centerRadius, SPEC.can.wallTop, i / CRIMP_SAMPLES, crimped));
     }
-    return lathe(shell(line, t), centerY);
+    // 안쪽 면(단면의 뒤쪽 절반)은 벽과 바닥이 만나는 구석일수록 어둡다.
+    return lathe(shell(line, t), centerY, 192, (radius, y, k) => {
+      if (k < 0.5) return 0.6 + 0.4 * smoothstep(y, 0, 1.6);
+      return radius < r - 0.45
+        ? 0.5 + 0.5 * smoothstep(r - radius, 0.2, 4)
+        : 0.45 + 0.55 * smoothstep(y, 0.2, SPEC.can.wallTop);
+    });
   });
 }
 
@@ -132,11 +100,16 @@ function capGeometry(centerY: number) {
   const line = roundPath([
     [0, SPEC.cellHeight - t / 2],
     [topRadius - t / 2, SPEC.cellHeight - t / 2, 0.35],
-    [topRadius - t / 2, y, 0.2],
-    [flangeRadius - t / 2, y, 0.2],
+    [topRadius - t / 2, y, 0.24],
+    [flangeRadius - t / 2, y, 0.24],
     [flangeRadius - t / 2, LAYER.capRim],
   ]);
-  return lathe(shell(line, t), centerY);
+  return lathe(shell(line, t), centerY, 192, (radius, h, k) => {
+    if (k > 0.5) return 1;
+    return radius < topRadius - 0.6
+      ? 0.55 + 0.45 * smoothstep(topRadius - radius, 0.3, 4)
+      : 0.45 + 0.55 * smoothstep(SPEC.cellHeight - h, 0.2, SPEC.cellHeight - LAYER.capRim);
+  });
 }
 
 function springGeometry() {
@@ -147,7 +120,7 @@ function springGeometry() {
   const geo = lathe(
     roundPath([[mid, -h], [b, -h, 0.05], [b, h, 0.05], [a, h, 0.05], [a, -h, 0.05], [mid, -h]]),
     0,
-    240,
+    360,
   );
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
@@ -158,21 +131,49 @@ function springGeometry() {
   return geo;
 }
 
+/** 손으로 따낸 듯 가장자리가 미세하게 고르지 않은 분리막 */
+function separatorGeometry() {
+  const { radius, thickness } = SPEC.separator;
+  const geo = disc(radius, thickness, 0.12);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const edge = smoothstep(Math.hypot(x, z), radius - 1, radius);
+    const a = Math.atan2(x, z);
+    const k = 1 - 0.0035 * edge * (1 + Math.sin(a * 5 + 1) * 0.5 + Math.sin(a * 17) * 0.3 + Math.sin(a * 41 + 2) * 0.2);
+    pos.setX(i, x * k);
+    pos.setZ(i, z * k);
+  }
+  return geo;
+}
+
 export function createParts(): PartSet {
-  const steel = new THREE.MeshStandardMaterial({ color: 0xc9ccd0, metalness: 1, roughness: 0.24 });
-  const spacerSteel = new THREE.MeshStandardMaterial({ color: 0xb4b7ba, metalness: 1, roughness: 0.34 });
-  const springSteel = new THREE.MeshStandardMaterial({ color: 0xaeb4bd, metalness: 1, roughness: 0.18 });
+  const relief = (v: number) => new THREE.Vector2(v, v);
+  const polished = surface.polishedSteel();
+  const steel = new THREE.MeshStandardMaterial({
+    color: 0xd2d2d1, metalness: 1, roughness: 0.2, ...polished, normalScale: relief(0.5), vertexColors: true,
+  });
+  const springSteel = new THREE.MeshStandardMaterial({
+    color: 0xc6c7ca, metalness: 1, roughness: 0.2, ...polished, normalScale: relief(0.4),
+  });
+  const spacerSteel = new THREE.MeshStandardMaterial({
+    color: 0xa6a7a5, metalness: 1, roughness: 0.46, ...surface.grainySteel(), normalScale: relief(0.3),
+  });
   const lithium = new THREE.MeshStandardMaterial({
-    color: 0xd9d8d2, metalness: 0.9, roughness: 0.52, bumpMap: grainTexture(), bumpScale: 1.2,
+    color: 0xd3d2d4, metalness: 1, roughness: 0.5, ...surface.rolledLithium(), normalScale: relief(0.45),
   });
-  const foil = new THREE.MeshStandardMaterial({ color: 0xd6d8da, metalness: 1, roughness: 0.4 });
-  const coating = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.88 });
-  const separator = new THREE.MeshStandardMaterial({
-    color: 0xf6f7f5, roughness: 0.95, bumpMap: fiberTexture(), bumpScale: 2,
+  const foil = new THREE.MeshStandardMaterial({ color: 0xd6d8da, metalness: 1, roughness: 0.35 });
+  const coating = new THREE.MeshStandardMaterial({
+    color: 0x17181a, roughness: 0.8, ...surface.electrodeCoating(), normalScale: relief(0.5),
   });
+  const separator = new THREE.MeshPhysicalMaterial({
+    color: 0xdfe0dd, roughness: 1, ...surface.glassFiber(), normalScale: relief(0.9),
+  });
+  // 투명한 폴리프로필렌. 뒤에 있는 것이 굴절되어 비친다.
   const plastic = new THREE.MeshPhysicalMaterial({
-    color: 0xe6f0f2, roughness: 0.16, transparent: true, opacity: 0.42,
-    side: THREE.DoubleSide, depthWrite: false, clearcoat: 1,
+    color: 0xffffff, roughness: 0.1, transmission: 0.94, ior: 1.49, thickness: 0.5,
+    attenuationColor: 0xdfeaec, attenuationDistance: 3, side: THREE.DoubleSide,
   });
 
   const canCenter = SPEC.can.wallTop / 2;
@@ -205,7 +206,7 @@ export function createParts(): PartSet {
     make('can', '양극 캔', SPEC.can.radius, 0, SPEC.can.wallTop, 0, [can]),
     make('cathode', '양극', cathodeR, ...stacked(LAYER.cathode, foilT + coatT), 5, [foilMesh, coatMesh]),
     make('separator', '분리막', SPEC.separator.radius, ...stacked(LAYER.separator, SPEC.separator.thickness), 10.5,
-      [new THREE.Mesh(disc(SPEC.separator.radius, SPEC.separator.thickness), separator)]),
+      [new THREE.Mesh(separatorGeometry(), separator)]),
     make('gasket', '가스켓', SPEC.gasket.outerRadius, LAYER.gasket, SPEC.gasket.wallTop, 14, [gasket]),
     make('lithium', '리튬 음극', SPEC.lithium.radius, ...stacked(LAYER.lithium, SPEC.lithium.thickness), 19,
       [new THREE.Mesh(disc(SPEC.lithium.radius, SPEC.lithium.thickness), lithium)]),
@@ -227,8 +228,10 @@ export function createParts(): PartSet {
     },
     setWetness(amount) {
       separator.color.lerpColors(dry, wet, amount);
-      separator.roughness = 0.95 - 0.6 * amount;
-      separator.bumpScale = 2 - 1.4 * amount;
+      separator.roughness = 1 - 0.55 * amount;
+      separator.clearcoat = 0.6 * amount;
+      separator.clearcoatRoughness = 0.25;
+      separator.normalScale.setScalar(0.9 - 0.5 * amount);
     },
   };
 }
