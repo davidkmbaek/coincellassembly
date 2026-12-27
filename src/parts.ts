@@ -277,7 +277,7 @@ export function createParts(): PartSet {
   face.coating.mesh.position.y = coatMesh.position.y;
 
   const list: Part[] = [
-    make('can', '양극 캔', SPEC.can.radius, 0, SPEC.can.wallTop, 0, [8.6, 0.12], [can], [face.can]),
+    make('can', '양극 케이스', SPEC.can.radius, 0, SPEC.can.wallTop, 0, [8.6, 0.12], [can], [face.can]),
     make('cathode', '양극', cathodeR, ...stacked(LAYER.cathode, foilT + coatT), 5, [6.7, 0.31],
       [foilMesh, coatMesh], [face.foil, face.coating]),
     make('separator', '분리막', sep.radius, ...stacked(LAYER.separator, sep.thickness), 10.5, [8.9, 0.5],

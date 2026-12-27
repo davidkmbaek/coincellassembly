@@ -3,7 +3,7 @@
  * 현재 값은 CR2032 규격(지름 20, 높이 3.2)과 부품 사진에서 추정한 임시값이다.
  */
 export const SPEC = {
-  shellThickness: 0.25, // 캔과 캡의 판 두께
+  shellThickness: 0.25, // 케이스와 캡의 판 두께
   can: { radius: 10, wallTop: 3.1 },
   cathode: { radius: 7, foil: 0.02, coating: 0.08 },
   separator: { radius: 9.5, thickness: 0.3 },
@@ -14,7 +14,7 @@ export const SPEC = {
   spring: { innerRadius: 5.3, outerRadius: 7.25, thickness: 0.25, waves: 3 },
   cap: { flangeRadius: 9.15, topRadius: 8.5, shoulderY: 1.6 },
   cellHeight: 3.2,
-  // 크림핑: 이 높이부터 캔 벽이 안쪽으로 말린다.
+  // 크림핑: 이 높이부터 케이스 벽이 안쪽으로 말린다.
   crimp: { startY: 1.7, centerRadius: 9.075, angleDeg: 100 },
 };
 

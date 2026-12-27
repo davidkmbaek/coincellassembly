@@ -38,7 +38,7 @@ export class Crimper {
       steel, face,
     );
 
-    // 위 금형의 안쪽 홈은 말린 뒤의 캔 바깥면과 같은 모양이다.
+    // 위 금형의 안쪽 홈은 말린 뒤의 케이스 바깥면과 같은 모양이다.
     const { startY, centerRadius, angleDeg } = SPEC.crimp;
     const groove = r - centerRadius + 0.03;
     const arc = Array.from({ length: 13 }, (_, i): [number, number] => {
