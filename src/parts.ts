@@ -5,7 +5,7 @@ import { LAYER, SPEC } from './spec';
 import * as surface from './textures';
 
 export type PartId =
-  | 'can' | 'cathode' | 'separator' | 'gasket' | 'lithium' | 'spacer' | 'spring' | 'cap';
+  | 'can' | 'cathode' | 'separator' | 'gasket' | 'anode' | 'spacer' | 'spring' | 'cap';
 
 export interface Part {
   id: PartId;
@@ -173,8 +173,8 @@ export function createParts(): PartSet {
   const spacerSteel = new THREE.MeshStandardMaterial({
     color: 0xa6a7a5, metalness: 1, roughness: 0.46, ...surface.grainySteel(), normalScale: relief(0.3),
   });
-  const lithium = new THREE.MeshStandardMaterial({
-    color: 0xd3d2d4, metalness: 1, roughness: 0.5, ...surface.rolledLithium(), normalScale: relief(0.45),
+  const anode = new THREE.MeshStandardMaterial({
+    color: 0xd3d2d4, metalness: 1, roughness: 0.5, ...surface.rolledMetal(), normalScale: relief(0.45),
   });
   const foil = new THREE.MeshStandardMaterial({ color: 0xd6d8da, metalness: 1, roughness: 0.35 });
   const coating = new THREE.MeshStandardMaterial({
@@ -256,14 +256,14 @@ export function createParts(): PartSet {
   };
   const stacked = (y: number, t: number): [number, number] => [y, y + t];
 
-  const { separator: sep, lithium: li, spacer: sp } = SPEC;
+  const { separator: sep, anode: li, spacer: sp } = SPEC;
   const face = {
     can: new SectionFace(0xc6ccd2, canProfile(false), canCenter, canProfile(true)),
     foil: new SectionFace(0xd8dadc, discProfile(cathodeR, foilT), 0),
     coating: new SectionFace(0x1f2023, discProfile(cathodeR, coatT), 0),
     separator: new SectionFace(0xeceeea, discProfile(sep.radius * 0.996, sep.thickness, 0.12), 0),
     gasket: new SectionFace(0x5fa3b5, gasketProfile(false), gasketCenter, gasketProfile(true)),
-    lithium: new SectionFace(0xd9cfae, discProfile(li.radius, li.thickness), 0),
+    anode: new SectionFace(0xd9cfae, discProfile(li.radius, li.thickness), 0),
     spacer: new SectionFace(0x868c93, discProfile(sp.radius, sp.thickness), 0),
     // 자르는 평면에서는 물결의 높이가 양쪽 모두 0이라 단면을 옮길 필요가 없다.
     spring: new SectionFace(0x6f7fa8, springProfile(), 0),
@@ -280,8 +280,8 @@ export function createParts(): PartSet {
       [new THREE.Mesh(separatorGeometry(), separator)], [face.separator]),
     make('gasket', '가스켓', SPEC.gasket.outerRadius, LAYER.gasket, SPEC.gasket.wallTop, 14, [9.5, 1.55],
       [gasket], [face.gasket]),
-    make('lithium', '리튬 음극', li.radius, ...stacked(LAYER.lithium, li.thickness), 19, [7.2, 0.87],
-      [new THREE.Mesh(disc(li.radius, li.thickness), lithium)], [face.lithium]),
+    make('anode', '음극', li.radius, ...stacked(LAYER.anode, li.thickness), 19, [7.2, 0.87],
+      [new THREE.Mesh(disc(li.radius, li.thickness), anode)], [face.anode]),
     make('spacer', '스페이서', sp.radius, ...stacked(LAYER.spacer, sp.thickness), 22.5, [7.45, 1.35],
       [new THREE.Mesh(disc(sp.radius, sp.thickness), spacerSteel)], [face.spacer]),
     make('spring', '웨이브 스프링', SPEC.spring.outerRadius, LAYER.spring, LAYER.springTop, 26, [6.9, 2.28],

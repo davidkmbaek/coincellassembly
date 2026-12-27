@@ -149,8 +149,8 @@ export function glassFiber() {
   return { normalMap: normalMap(h) };
 }
 
-/** 압연한 리튬 박: 한 방향의 결과 무른 표면의 얼룩 */
-export function rolledLithium() {
+/** 압연한 금속 박 (음극): 한 방향의 결과 무른 표면의 얼룩 */
+export function rolledMetal() {
   const h = heights();
   addNoise(h, 5, 256, 0.16);
   addNoise(h, 9, 128, 0.2);

@@ -8,7 +8,7 @@ export const SPEC = {
   cathode: { radius: 7, foil: 0.02, coating: 0.08 },
   separator: { radius: 9.5, thickness: 0.3 },
   gasket: { innerRadius: 8, outerRadius: 9.7, wall: 0.4, lip: 0.3, wallTop: 2.44 },
-  lithium: { radius: 7.5, thickness: 0.45 },
+  anode: { radius: 7.5, thickness: 0.45 },
   spacer: { radius: 7.75, thickness: 0.5 },
   spring: { innerRadius: 5.3, outerRadius: 7.25, thickness: 0.25, waves: 3 },
   cap: { flangeRadius: 9.15, topRadius: 8.5, shoulderY: 1.6 },
@@ -22,14 +22,14 @@ const s = SPEC;
 const cathodeY = s.shellThickness;
 const separatorY = cathodeY + s.cathode.foil + s.cathode.coating;
 const gasketY = separatorY + s.separator.thickness;
-const spacerY = gasketY + s.lithium.thickness;
+const spacerY = gasketY + s.anode.thickness;
 const springY = spacerY + s.spacer.thickness;
 
 export const LAYER = {
   cathode: cathodeY,
   separator: separatorY,
   gasket: gasketY,
-  lithium: gasketY,
+  anode: gasketY,
   spacer: spacerY,
   spring: springY,
   springTop: s.cellHeight - s.shellThickness,
