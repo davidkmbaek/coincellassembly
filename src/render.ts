@@ -20,6 +20,8 @@ function spread(i: number): [number, number] {
  * 그리기를 멈춰 전력을 아낀다.
  */
 export class StillRenderer {
+  /** 화면 높이 중 장면을 맞출 위쪽 영역의 비율. 나머지 아래쪽은 배경이 이어진다. */
+  private area = 1;
   private samples = 0;
   private readonly frame = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
   private readonly sum = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
@@ -86,11 +88,19 @@ export class StillRenderer {
     this.addMaterial.uniforms.toneMappingExposure.value = value;
   }
 
-  resize() {
+  resize(area = this.area) {
+    this.area = area;
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.frame.setSize(size.x, size.y);
     this.sum.setSize(size.x, size.y);
     this.samples = 0;
+    this.aim();
+  }
+
+  /** 카메라의 화면을 위쪽 영역에 맞추고, 표본마다 1픽셀 안에서 조금씩 옮긴다. */
+  private aim(dx = 0, dy = 0) {
+    const { width, height } = this.frame;
+    this.camera.setViewOffset(width, height * this.area, dx, dy, width, height);
   }
 
   /** changed: 지난번 이후 화면에 달라진 것이 있는지 */
@@ -107,15 +117,14 @@ export class StillRenderer {
         .addScaledVector(this.lightX, r * Math.cos(b * Math.PI * 2))
         .addScaledVector(this.lightY, r * Math.sin(b * Math.PI * 2));
       const [px, py] = spread(this.samples + 17);
-      const { width, height } = this.frame;
-      camera.setViewOffset(width, height, px - 0.5, py - 0.5, width, height);
+      this.aim(px - 0.5, py - 0.5);
     } else {
       light.position.copy(this.lightHome);
     }
 
     renderer.setRenderTarget(this.frame);
     renderer.render(this.scene, camera);
-    camera.clearViewOffset();
+    this.aim();
 
     this.samples++;
     this.addMaterial.uniforms.weight.value = 1 / this.samples;

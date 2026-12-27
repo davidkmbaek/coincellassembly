@@ -346,7 +346,7 @@ const VIEWS: Record<View, { dir: [number, number, number]; look: number; distanc
 let view: View = 'overview';
 let flight: { from: THREE.Vector3; fromLook: THREE.Vector3; to: THREE.Vector3; toLook: THREE.Vector3; t: number } | null = null;
 
-/** 3D 화면의 크기(px) */
+/** 부품을 맞출 영역의 크기(px): 3D 화면에서 아래쪽 버튼 줄을 뺀 부분 */
 const size = { w: 1, h: 1 };
 
 /** 좁은 화면에서 부품과 이름표가 잘리지 않도록 물러나는 배율 */
@@ -692,11 +692,11 @@ function hasChanged() {
 }
 
 function resize() {
-  const { clientWidth: w, clientHeight: h } = stage;
-  if (!w || !h) return;
+  const { clientWidth: w, clientHeight: fullHeight } = stage;
+  if (!w || !fullHeight) return;
+  const h = Math.max(fullHeight - $('view-tools').offsetHeight, fullHeight / 2);
   renderer.setPixelRatio(pixelRatio);
-  renderer.setSize(w, h);
-  still.resize();
+  renderer.setSize(w, fullHeight);
   // 보고 있던 각도는 그대로 두고 거리만 새 화면 비율에 맞춘다.
   const before = fitScale(view);
   Object.assign(size, { w, h });
@@ -708,9 +708,11 @@ function resize() {
   }
   refit(camera.position, controls.target);
   camera.aspect = w / h;
-  camera.updateProjectionMatrix();
+  still.resize(h / fullHeight);
 }
-new ResizeObserver(resize).observe(stage);
+const resizeObserver = new ResizeObserver(resize);
+resizeObserver.observe(stage);
+resizeObserver.observe($('view-tools')); // 버튼이 두 줄이 되면 영역이 달라진다
 
 function advance(dt: number) {
   const wantExplode = exploded && timeline >= LAST ? 1 : 0;
