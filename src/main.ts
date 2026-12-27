@@ -130,7 +130,8 @@ function poseHomes(dt: number) {
     const lift = move.t === 1 ? 0 : (3 + i * 3) * Math.sin(Math.PI * k);
     homes.get(part)!.set(
       lerp(move.from[i].x, move.to[i].x, k),
-      part.restY + TABLE_GAP + lift,
+      // 높이는 자리가 아니라 부품마다 다르므로 move.to의 y는 쓰지 않는다.
+      lerp(move.from[i].y, part.restY + TABLE_GAP, k) + lift,
       lerp(move.from[i].z, move.to[i].z, k),
     );
   });
@@ -345,16 +346,22 @@ const VIEWS: Record<View, { dir: [number, number, number]; look: number; distanc
 let view: View = 'overview';
 let flight: { from: THREE.Vector3; fromLook: THREE.Vector3; to: THREE.Vector3; toLook: THREE.Vector3; t: number } | null = null;
 
-/** 가로로 좁은 화면에서 양옆이 잘리지 않도록 물러나는 배율 */
-function fitScale(v: View, aspect: number) {
+/** 3D 화면의 크기(px) */
+const size = { w: 1, h: 1 };
+
+/** 좁은 화면에서 부품과 이름표가 잘리지 않도록 물러나는 배율 */
+function fitScale(v: View, { w, h } = size) {
   const needed = { exploded: 0.75, section: 1.45, overview: 1.25, close: 1.25, press: 1.1 }[v];
-  return Math.max(1, needed / aspect);
+  const scale = Math.max(1, (needed * h) / w);
+  if (v !== 'overview') return scale;
+  // 이름표는 화면이 작아도 줄지 않으므로 그만큼 자리를 남긴다.
+  return Math.max(scale, (needed * h) / Math.max(w - 24, 1), (0.86 * h) / Math.max(h - 48, 1));
 }
 
 function flyTo(next: View, instant = false) {
   view = next;
   const v = VIEWS[next];
-  const fit = fitScale(next, camera.aspect);
+  const fit = fitScale(next);
   const toLook = new THREE.Vector3(0, v.look, 0);
   const to = new THREE.Vector3(...v.dir).normalize().multiplyScalar(v.distance * fit).add(toLook);
   if (instant || reducedMotion) {
@@ -411,6 +418,10 @@ const leaders = parts.list.map(() => {
   return { g, line, dot };
 });
 
+const MANUAL_GUIDE = {
+  title: '직접 조립',
+  text: '부품을 끌어 가운데 원 위에 순서대로 놓으세요. 전해액은 피펫을 끌어 놓습니다. 빈 곳을 드래그하면 화면이 회전합니다.',
+};
 let shownStep = -1;
 function showStep(i: number) {
   if (i === shownStep) return;
@@ -428,8 +439,9 @@ function showStep(i: number) {
     top: li.offsetTop - (list.clientHeight - li.offsetHeight) / 2,
     behavior: reducedMotion ? 'auto' : 'smooth',
   });
-  $('detail-title').textContent = STEPS[i].title;
-  $('detail-text').textContent = STEPS[i].text;
+  const { title, text } = manual && i === 0 ? MANUAL_GUIDE : STEPS[i];
+  $('detail-title').textContent = title;
+  $('detail-text').textContent = text;
 }
 
 function syncButtons() {
@@ -501,10 +513,8 @@ function startManual() {
   sectioned = false;
   skipCrimp = false;
   moveHomes(shuffledSpots());
+  shownStep = -1; // 이미 0단계여도 설명을 직접 조립 안내로 바꾼다
   goTo(0);
-  $('detail-title').textContent = '직접 조립';
-  $('detail-text').textContent =
-    '부품을 끌어 가운데 원 위에 순서대로 놓으세요. 전해액은 피펫을 끌어 놓습니다. 빈 곳을 드래그하면 화면이 회전합니다.';
   flyTo('overview');
 }
 
@@ -688,7 +698,9 @@ function resize() {
   renderer.setSize(w, h);
   still.resize();
   // 보고 있던 각도는 그대로 두고 거리만 새 화면 비율에 맞춘다.
-  const ratio = fitScale(view, w / h) / fitScale(view, camera.aspect);
+  const before = fitScale(view);
+  Object.assign(size, { w, h });
+  const ratio = fitScale(view) / before;
   const refit = (p: THREE.Vector3, look: THREE.Vector3) => p.sub(look).multiplyScalar(ratio).add(look);
   if (flight) {
     refit(flight.from, flight.fromLook);
