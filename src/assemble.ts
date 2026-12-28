@@ -129,7 +129,7 @@ export class HandAssembly {
     if (item.flips) {
       // 가운데로 가져올수록 뒤집힌다. 세워지는 동안 작업대에 닿지 않게 더 들어 올린다.
       const turn = Math.PI * smoothstep(Math.hypot(l.at.x, l.at.z), DROP_RADIUS, 30);
-      item.object.rotation.x = turn;
+      item.object.rotation.z = turn;
       item.object.position.y += 5 * Math.sin(turn);
     }
     return true;

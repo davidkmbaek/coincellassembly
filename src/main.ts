@@ -173,7 +173,7 @@ function poseContact(part: Part, i: number, p: number) {
   contacts[i].position.x = x;
   contacts[i].position.z = z;
   const seated = part.id !== 'can' && p > 0.5;
-  contacts[i].material.opacity = seated ? 0 : 0.6 * (1 - smoothstep(y - part.restY, 0.1, 5)) * (part.id === 'can' ? 1 - section : 1);
+  contacts[i].material.opacity = seated ? 0 : 0.6 * (1 - smoothstep(y - part.restY, 0.1, 5)) * (1 - section);
 }
 
 // ───────── 피펫과 전해액 방울 ─────────
@@ -213,6 +213,8 @@ const bottle = new THREE.Group();
 const WET_SURFACE = LAYER.separator + SPEC.separator.thickness;
 /** 방울이 떨어지는 자리 [x, z]: 가운데와 네 방향 */
 const DROP_SPOTS = [[0, 0], [4.6, 0], [0, 4.6], [-4.6, 0], [0, -4.6]];
+/** 단면 보기에서는 분리막의 앞쪽 절반이 없으므로 남은 뒤쪽 절반에 떨어뜨린다. */
+const CUT_DROP_SPOTS = [[0, -2.2], [4.6, -2.2], [2.6, -5.6], [-4.6, -2.2], [-2.6, -5.6]];
 const DROP_FIRST = 0.18;
 const DROP_EVERY = 0.12;
 const DROP_FALL = 0.06;
@@ -229,8 +231,11 @@ function poseElectrolyte(p: number) {
   bottle.visible = manual;
   // 방울을 놓고 나면 다음 자리로 옮겨 간다.
   const at = clamp((p - DROP_FIRST) / DROP_EVERY - 0.1, 0, DROP_SPOTS.length - 1);
-  const from = DROP_SPOTS[Math.floor(at)];
-  const to = DROP_SPOTS[Math.ceil(at)];
+  const spots = DROP_SPOTS.map(([x, z], i) => [
+    lerp(x, CUT_DROP_SPOTS[i][0], section), lerp(z, CUT_DROP_SPOTS[i][1], section),
+  ]);
+  const from = spots[Math.floor(at)];
+  const to = spots[Math.ceil(at)];
   const k = smoothstep(at % 1, 0.05, 0.6);
   const height = smoothstep(p, 0, 0.13) * (1 - smoothstep(p, 0.8, 1));
   spot.set(lerp(from[0], to[0], k), TIP_Y, lerp(from[1], to[1], k));
@@ -247,7 +252,7 @@ function poseElectrolyte(p: number) {
     const release = DROP_FIRST + i * DROP_EVERY;
     const fall = (p - release) / DROP_FALL;
     const soak = (p - release - DROP_FALL) / 0.09;
-    const [x, z] = DROP_SPOTS[i];
+    const [x, z] = spots[i];
     drop.visible = active && fall > -0.6 && soak < 1;
     if (soak > 0) {
       // 닿으면 납작하게 퍼지며 스며든다.
@@ -259,6 +264,8 @@ function poseElectrolyte(p: number) {
       drop.scale.setScalar(clamp(1 + fall / 0.6, 0.01, 1));
     }
     const spread = clamp((p - release - DROP_FALL) / (0.98 - release - DROP_FALL), 0, 1);
+    wetSpots[i].x = x;
+    wetSpots[i].y = z;
     wetSpots[i].z = 8.6 * Math.pow(spread, 0.6);
   });
   parts.setWetness(wetSpots, smoothstep(p, 0.2, 0.95));
@@ -314,17 +321,17 @@ function posePart(part: Part, dt: number) {
     ? lerp(home.y, top, smoothstep(p, 0, 0.4))
     : lerp(top, seat, smoothstep(p, 0.55, 1));
   part.object.position.set(home.x * (1 - across), p >= 1 ? seat : y, home.z * (1 - across));
-  part.object.rotation.x = part.flips ? Math.PI * (1 - smoothstep(p, 0.2, 0.6)) : 0;
+  // 절단면(z=0)이 뒤집는 동안에도 앞을 향하도록 z축으로 돌린다.
+  part.object.rotation.z = part.flips ? Math.PI * (1 - smoothstep(p, 0.2, 0.6)) : 0;
   return p;
 }
 
-/** 자리에 놓인 부품만 앞쪽 절반을 잘라 낸다. */
+/** 작업대에 있든 조립됐든 모든 부품의 앞쪽 절반을 잘라 낸다. */
 function cutPart(part: Part) {
-  const settled = smoothstep(timeline - stepOfPart.get(part)! + 1, 0.85, 1);
-  const cut = settled * section;
-  part.cutPlane.constant = cut > 0 ? part.object.position.z + (part.radius + 0.5) * (1 - cut) : 1e4;
-  for (const face of part.faces) face.mesh.visible = cut === 1;
-  return cut;
+  part.cutPlane.constant = section > 0
+    ? part.object.position.z + (part.radius + 0.5) * (1 - section)
+    : 1e4;
+  for (const face of part.faces) face.mesh.visible = section === 1;
 }
 
 // ───────── 카메라 ─────────
@@ -455,7 +462,7 @@ function syncButtons() {
   const disable = (id: string, off: boolean) => ($<HTMLButtonElement>(id).disabled = off);
   disable('prev', shownStep === 0 || (manual && target === LAST));
   disable('next', manual || shownStep === LAST);
-  for (const id of ['play', 'explode', 'section']) disable(id, manual);
+  for (const id of ['play', 'explode']) disable(id, manual);
   stepButtons.forEach((b, i) => {
     b.disabled = manual;
     // 직접 조립하는 동안에는 다음 순서를 알려 주지 않는다.
@@ -510,7 +517,6 @@ const hand = new HandAssembly(
 
 function startManual() {
   manual = true;
-  sectioned = false;
   skipCrimp = false;
   moveHomes(shuffledSpots());
   shownStep = -1; // 이미 0단계여도 설명을 직접 조립 안내로 바꾼다
@@ -541,8 +547,6 @@ $('explode').addEventListener('click', () => {
 });
 $('section').addEventListener('click', () => {
   sectioned = !sectioned;
-  // 아직 조립된 것이 없으면 완성된 셀의 단면을 보여 준다.
-  if (sectioned && target === 0) goTo(LAST);
   syncButtons();
   refreshView();
 });
@@ -567,17 +571,20 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft') goTo(shownStep - 1);
 });
 
-/** 금형이 움직이는 동안에는 이름표가 화면을 가리지 않게 숨긴다. */
-const hasSectionLabel = (cut: number) => cut === 1 && explode === 0 && cellLift === 0;
+/**
+ * 조립된 부품에만 붙인다. 금형이 움직이는 동안과 멀리서 전체를 볼 때는 화면을 가리지 않게 숨긴다.
+ */
+const hasSectionLabel = (part: Part) =>
+  section === 1 && view === 'section' && timeline >= stepOfPart.get(part)! && explode === 0 && cellLift === 0;
 
 const anchor = new THREE.Vector3();
 const cameraRight = new THREE.Vector3();
 /** 단면에서 부품은 얇게 겹쳐 있으므로 이름을 오른쪽에 세로로 늘어놓고 선으로 잇는다. */
-function placeSectionLabels(cuts: number[]) {
+function placeSectionLabels() {
   const { clientWidth: w, clientHeight: h } = stage;
   const shown = parts.list
     .map((part, i) => ({ part, i }))
-    .filter(({ i }) => hasSectionLabel(cuts[i]))
+    .filter(({ part }) => hasSectionLabel(part))
     .sort((a, b) => b.part.pointer[1] - a.part.pointer[1]);
   const small = w < 600;
   const row = small ? 24 : 32;
@@ -603,11 +610,11 @@ function placeSectionLabels(cuts: number[]) {
   leaders.forEach(({ g }, i) => g.classList.toggle('visible', listed.has(i)));
 }
 
-function placeLabels(progress: number[], cuts: number[]) {
+function placeLabels(progress: number[]) {
   const { clientWidth: w, clientHeight: h } = stage;
   cameraRight.setFromMatrixColumn(camera.matrixWorld, 0);
   parts.list.forEach((part, i) => {
-    if (hasSectionLabel(cuts[i])) return;
+    if (hasSectionLabel(part)) return;
     const onTable = progress[i] === 0;
     const spread = explode > 0.6 && progress[i] === 1;
     const el = labels[i];
@@ -615,7 +622,7 @@ function placeLabels(progress: number[], cuts: number[]) {
     el.classList.toggle('side', spread);
     anchor.copy(part.object.position);
     if (spread) anchor.addScaledVector(cameraRight, part.radius + 0.8);
-    else anchor.z += part.radius + 1;
+    else anchor.z += part.radius * (1 - section) + 1; // 잘린 부품은 절단면 바로 앞에 붙인다
     anchor.project(camera);
     el.style.left = `${((anchor.x + 1) / 2) * w}px`;
     el.style.top = `${((1 - anchor.y) / 2) * h}px`;
@@ -760,7 +767,7 @@ renderer.setAnimationLoop((now) => {
 
   poseCrimper(clamp(timeline - crimpStep + 1, 0, 1));
   const progress = parts.list.map((part) => posePart(part, dt));
-  const cuts = parts.list.map(cutPart);
+  parts.list.forEach(cutPart);
   parts.list.forEach((part, i) => poseContact(part, i, progress[i]));
   const dosing = clamp(timeline - electrolyteStep + 1, 0, 1);
   poseElectrolyte(dosing);
@@ -781,8 +788,8 @@ renderer.setAnimationLoop((now) => {
   controls.dampingFactor = 1 - Math.pow(0.93, Math.max(dt, 0.001) * 60);
   controls.update();
   camera.updateMatrixWorld();
-  placeLabels(progress, cuts);
-  placeSectionLabels(cuts);
+  placeLabels(progress);
+  placeSectionLabels();
   const changed = hasChanged() || handBusy;
   adaptResolution(changed, dt);
   still.render(changed);
